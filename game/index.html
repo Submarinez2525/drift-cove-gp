@@ -12,10 +12,18 @@
   .touch button{width:62px;height:62px;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:rgba(10,14,28,.45);color:#fff;font-size:24px;font-weight:bold;touch-action:none}
   .touch button:active{background:rgba(255,180,40,.65)}
   .touch .small{width:52px;height:52px;font-size:11px}
-  #touchLeft{left:12px;bottom:14px}
-  #touchRight{right:12px;bottom:14px;align-items:flex-end}
+  #touchLeft{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px))}
+  #touchRight{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(14px + env(safe-area-inset-bottom,0px));align-items:flex-end}
   #touchRight .col{display:flex;flex-direction:column;gap:10px}
   body.touchmode.racing .touch{display:flex}
+  @media (max-height:520px){
+    .touch{gap:8px}
+    .touch button{width:56px;height:56px;font-size:21px}
+    .touch .small{width:48px;height:48px;font-size:10px}
+    #touchLeft{bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+    #touchRight{bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+    #touchRight .col{gap:8px}
+  }
 </style>
 </head>
 <body>
@@ -69,6 +77,18 @@ function resize(){
   document.body.classList.toggle('touchmode',('ontouchstart'in window)||W<720);
 }
 window.addEventListener('resize',resize);resize();
+// Phone layout is driven by height and touch too, not width alone:
+// a landscape phone (844x390) is wider than the old 720/760 breakpoints
+// yet has far less vertical room than a desktop window.
+function isTouch(){return document.body.classList.contains('touchmode');}
+function compactLayout(){return W<760||H<520||isTouch();}
+function fitSize(str,size,maxW,weight){
+  let s=size;
+  ctx.font=(weight||'bold')+' '+s+'px Verdana,Geneva,Tahoma,sans-serif';
+  while(s>8&&ctx.measureText(str).width>maxW){s-=1;
+    ctx.font=(weight||'bold')+' '+s+'px Verdana,Geneva,Tahoma,sans-serif';}
+  return s;
+}
 
 // ---------- catalogue: karts & tracks ----------
 const KARTS=[
@@ -289,7 +309,7 @@ function grantItem(r){
   else if(pos<=5)item=roll<0.3?'boost':roll<0.55?'shell':roll<0.8?'shield':'banana';
   else item=roll<0.45?'boost':roll<0.8?'shell':'shield';
   r.item=item;
-  if(r.isPlayer){showMessage(ITEMS[item].name,'SPACE / ITEM button to use',1.4);sfx.pickup();}
+  if(r.isPlayer){showMessage(ITEMS[item].name,isTouch()?'Tap ITEM to use it':'SPACE to use it',1.4);sfx.pickup();}
   else r.itemTimer=1.2+rng()*3.5;
 }
 function useItem(r){
@@ -582,7 +602,7 @@ function project(p,cameraX,cameraY,cameraZ){
   p.screen.y=Math.round(H/2-p.screen.scale*p.camera.y*H/2);
   p.screen.w=Math.round(p.screen.scale*ROAD_W*PROJW/2);
 }
-function kartScreenW(){return clamp(W*0.21,120,275);}
+function kartScreenW(){return clamp(Math.min(W*0.21,H*0.36),96,275);}
 function drawSky(){
   const t=trackDef;
   const g=ctx.createLinearGradient(0,0,0,H*0.62);
@@ -1080,11 +1100,11 @@ function drawButton(x,y,w,h,label,primary,action){
   else{g.addColorStop(0,'rgba(52,62,92,0.95)');g.addColorStop(1,'rgba(30,38,62,0.95)');}
   ctx.fillStyle=g;roundRect(x,y,w,h,12);ctx.fill();
   ctx.strokeStyle=primary?'#ffe1a8':'rgba(255,255,255,0.4)';ctx.lineWidth=2;ctx.stroke();
-  text(label,x+w/2,y+h/2+1,clamp(h*0.36,13,21),primary?'#2a1503':'#ffffff','center');
+  text(label,x+w/2,y+h/2+1,fitSize(label,clamp(h*0.36,13,21),w-18),primary?'#2a1503':'#ffffff','center');
   zones.push({x:x,y:y,w:w,h:h,action:action});
 }
 function drawHUD(){
-  const small=W<720,barH=small?52:58;
+  const small=compactLayout(),barH=small?52:58;
   ctx.fillStyle='rgba(10,14,28,0.78)';ctx.fillRect(0,0,W,barH);
   ctx.fillStyle='#ffb02e';ctx.fillRect(0,barH,W,3);
   const pos=playerPosition(),lap=lapOf(player);
@@ -1115,40 +1135,47 @@ function drawHUD(){
   text(kmh+'',speedX,barH/2-9,small?20:25,'#ffffff','right');
   text('km/h',speedX,barH/2+13,10,'#9fb2e8','right');
   if(!small){
-    const coinX=speedX-86;
+    const coinX=speedX-108;
     ctx.fillStyle='#f7b731';ctx.beginPath();ctx.arc(coinX,barH/2,11,0,TAU);ctx.fill();
     ctx.fillStyle='#ffd23f';ctx.beginPath();ctx.arc(coinX,barH/2,8,0,TAU);ctx.fill();
     text('× '+coinsCollected,coinX+17,barH/2+1,16,'#ffd23f','left');
   }else{
     text('● '+coinsCollected,lapX+58,barH/2+1,13,'#ffd23f','left');
   }
-  drawMinimap(small);
-  if(W>=980)drawStandings();
-  drawItemSlot(small);
-  // drift / slipstream gauge, bottom centre
-  const gauge=player.driftDir!==0?{v:clamp(player.driftCharge/1.15,0,1),
-      label:player.driftCharge>=1.15?'SUPER MINI-TURBO READY!':player.driftCharge>=0.45?'MINI-TURBO READY — RELEASE SHIFT!':'DRIFTING…',
+  // Side HUD stays out of the countdown so the banner/lights own the screen,
+  // and on phones it lives under the top bar — the bottom corners belong
+  // to the touch buttons.
+  if(state!=='countdown'){
+    drawMinimap(small);
+    if(small)drawStandings(10,138,132,17);
+    else if(W>=980)drawStandings(10,70,158,23);
+    drawItemSlot(small);
+  }
+  // drift / slipstream gauge
+  const gauge=state==='countdown'?null:player.driftDir!==0?{v:clamp(player.driftCharge/1.15,0,1),
+      label:player.driftCharge>=1.15?'SUPER MINI-TURBO READY!':player.driftCharge>=0.45?'MINI-TURBO READY — RELEASE '+(isTouch()?'DRIFT!':'SHIFT!'):'DRIFTING…',
       color:player.driftCharge>=1.15?'#ff8c1a':player.driftCharge>=0.45?'#35c4e8':'#ffffff'}
     :player.slip>0.04?{v:player.slip,label:'SLIPSTREAM…',color:'#8fe3ff'}:null;
   if(gauge){
-    const gw=small?clamp(W*0.66,200,270):clamp(W*0.34,190,330),gx=W/2-gw/2,gy=small?52+110:58+36;
+    const gw=small?clamp(W*0.58,190,300):clamp(W*0.34,190,330),gx=W/2-gw/2;
+    const gy=small?(W<H?312:86):58+36;
     panel(gx-8,gy-24,gw+16,42,0.62);
-    text(gauge.label,W/2,gy-12,11,gauge.color,'center');
+    text(gauge.label,W/2,gy-12,fitSize(gauge.label,11,gw+8),gauge.color,'center');
     ctx.fillStyle='rgba(255,255,255,0.22)';roundRect(gx,gy,gw,9,5);ctx.fill();
     ctx.fillStyle=gauge.color;roundRect(gx,gy,gw*gauge.v,9,5);ctx.fill();
   }
   if(player.shield>0&&state==='racing'){
     const ss=small?66:92;
-    text('SHIELD '+Math.ceil(player.shield)+'s',W-ss/2-12,(small?H*0.34:H-ss-14)-16,12,'#7ce7ff','center');
+    text('SHIELD '+Math.ceil(player.shield)+'s',W-ss/2-12,small?62+ss+13:H-ss-30,12,'#7ce7ff','center');
   }
   if(player.wrongWay&&state==='racing'&&Math.floor(menuTime*3)%2===0)
-    text('⚠ WRONG WAY! ⚠',W/2,H*0.3,clamp(W*0.045,24,44),'#ff5147','center');
+    text('⚠ WRONG WAY! ⚠',W/2,small?(W<H?H*0.42:126):H*0.3,clamp(W*0.045,24,44),'#ff5147','center');
   if(player.offroad&&state==='racing'&&player.speed>1200)
     text('OFF-ROAD — SLOW!',W/2,H*0.66,13,'#ffd9a0','center');
 }
 function drawMinimap(small){
   const mw=small?88:156,mh=small?68:120;
-  const mx=10,my=small?66:H-mh-12;
+  const mx=10,my=small?62:H-mh-12;
   panel(mx,my,mw,mh,0.6);
   if(!small)text('TRACK',mx+10,my+13,10,'#9fb2e8','left');
   const pad=small?8:12,top=small?6:22;
@@ -1169,26 +1196,26 @@ function drawMinimap(small){
     if(r.isPlayer){ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.stroke();}
   });
 }
-function drawStandings(){
-  const rows=standings(),x=10,y=70,w=158,rh=23;
-  panel(x,y,w,rows.length*rh+12,0.58);
+function drawStandings(x,y,w,rh){
+  const rows=standings(),compact=rh<20;
+  panel(x,y,w,rows.length*rh+12,compact?0.84:0.58);
   rows.forEach((r,i)=>{
     const ry=y+8+i*rh;
     if(r.isPlayer){ctx.fillStyle='rgba(255,176,46,0.28)';roundRect(x+4,ry-1,w-8,rh-2,6);ctx.fill();}
-    text((i+1)+'',x+14,ry+rh/2-1,13,i===0?'#ffd23f':'#cfd8ff','left');
-    ctx.fillStyle=r.color;ctx.beginPath();ctx.arc(x+36,ry+rh/2-1,5.5,0,TAU);ctx.fill();
-    text(r.name,x+48,ry+rh/2-1,12.5,'#ffffff','left');
+    text((i+1)+'',x+(compact?10:14),ry+rh/2-1,compact?11:13,i===0?'#ffd23f':'#cfd8ff','left');
+    ctx.fillStyle=r.color;ctx.beginPath();ctx.arc(x+(compact?28:36),ry+rh/2-1,compact?4.5:5.5,0,TAU);ctx.fill();
+    text(r.name,x+(compact?38:48),ry+rh/2-1,compact?11:12.5,'#ffffff','left');
     let gap='';
     if(i>0){
       if(r.finished&&rows[0].finished)gap='+'+(r.finishTime-rows[0].finishTime).toFixed(1);
       else gap='+'+Math.max(0,(rows[0].progress-r.progress)/6400).toFixed(1);
     }
-    if(gap)text(gap,x+w-8,ry+rh/2-1,11,'#9fb2e8','right');
+    if(gap)text(gap,x+w-8,ry+rh/2-1,compact?10:11,'#9fb2e8','right');
   });
 }
 function drawItemSlot(small){
   const s=small?66:92;
-  const x=W-s-12,y=small?H*0.34:H-s-14;
+  const x=W-s-12,y=small?62:H-s-14;
   panel(x,y,s,s,0.66);
   ctx.strokeStyle=player.item?ITEMS[player.item].color:'rgba(255,255,255,0.35)';
   ctx.lineWidth=2.5;roundRect(x,y,s,s,14);ctx.stroke();
@@ -1205,39 +1232,76 @@ function drawMessage(){
   if(messageT<=0||!message)return;
   const a=clamp(messageT/0.35,0,1);
   ctx.save();ctx.globalAlpha=a;
-  const size=clamp(W*0.034,21,40);
-  text(message,W/2,H*0.24,size,'#ffd23f','center');
-  if(subMessage)text(subMessage,W/2,H*0.24+size*0.85,clamp(W*0.016,12,18),'#ffffff','center');
+  const size=fitSize(message,clamp(W*0.034,21,40),W-24);
+  const my=compactLayout()?(W<H?H*0.42:126):H*0.24;
+  text(message,W/2,my,size,'#ffd23f','center');
+  if(subMessage)text(subMessage,W/2,my+size*0.85,fitSize(subMessage,clamp(W*0.016,12,18),W-24),'#ffffff','center');
   ctx.restore();
 }
 
 // ---------- screens ----------
+function howToLines(){
+  return isTouch()
+    ? ['◀ ▶  steer      ▲  gas      ▼  brake','DRIFT + steer, release = boost','ITEM button uses your item','❚❚  pauses the race']
+    : ['↑ / W  accelerate    ↓ / S  brake','← → / A D  steer','SHIFT + steer  drift → release = boost','SPACE  use item      P  pause'];
+}
 function drawMenu(){
-  const small=W<760;
+  const portrait=W<H,small=W<760;
+  // Short landscape (phone on its side): title + START in a left column,
+  // kart/track cards stacked on the right. The old width-only layout put
+  // the third track card and the START button off the right edge here.
+  if(!portrait&&H<520){
+    const rx=Math.min(272,W*0.34),rw=W-rx-16,cw=(rw-20)/3;
+    const cardH=Math.min(148,(H-96)/2);
+    ctx.fillStyle='rgba(10,14,28,0.88)';roundRect(rx-12,12,rw+24,H-24,16);ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,0.22)';ctx.lineWidth=1.5;ctx.stroke();
+    panel(10,12,rx-24,H-24,0.9);
+    text('DRIFT COVE',22,46,fitSize('DRIFT COVE',40,rx-36),'#ffd23f','left');
+    text('KART GP',22,88,fitSize('KART GP',40,rx-36),'#ffffff','left');
+    text('8 racers • 3 laps',22,118,13,'#eaf2ff','left');
+    text('drift, draft & item chaos',22,138,13,'#eaf2ff','left');
+    text('HOW TO RACE',22,172,12,'#ffd23f','left');
+    howToLines().forEach((l,i)=>text(l,22,196+i*22,fitSize(l,12,rx-36),'#ffffff','left','normal'));
+    drawButton(22,H-72,rx-44,54,'🏁  START RACE',true,'start');
+    text('CHOOSE YOUR KART',rx,28,12,'#9fb2e8','left');
+    KARTS.forEach((k,i)=>drawKartCard(rx+i*(cw+10),40,cw,cardH,k,i===selKart,'kart'+i));
+    const ty=52+cardH;
+    text('CHOOSE YOUR TRACK',rx,ty+12,12,'#9fb2e8','left');
+    TRACKS.forEach((t,i)=>drawTrackCard(rx+i*(cw+10),ty+24,cw,cardH,t,i===selTrack,'track'+i));
+    return;
+  }
   // title block over the grid scene
   const tx=small?W/2:34,align=small?'center':'left';
-  text('DRIFT COVE',tx,small?44:58,small?40:64,'#ffd23f',align);
-  text('KART GP',tx,small?84:118,small?40:64,'#ffffff',align);
-  text('8 racers • 3 laps • drift, draft & item chaos',tx,small?112:152,small?12.5:16,'#eaf2ff',align);
+  text('DRIFT COVE',tx,small?58:58,small?40:64,'#ffd23f',align);
+  text('KART GP',tx,small?104:118,small?40:64,'#ffffff',align);
+  text('8 racers • 3 laps • drift, draft & item chaos',tx,small?134:152,
+    fitSize('8 racers • 3 laps • drift, draft & item chaos',small?12.5:16,small?W-24:W-380),'#eaf2ff',align);
   if(!small){
-    panel(W-316,26,282,118,0.62);
+    panel(W-316,26,282,118,0.82);
     text('HOW TO RACE',W-292,46,13,'#ffd23f','left');
-    const lines=['↑ / W  accelerate    ↓ / S  brake','← → / A D  steer','SHIFT + steer  drift → release = boost','SPACE  use item      P  pause'];
-    lines.forEach((l,i)=>text(l,W-292,70+i*19,12.5,'#ffffff','left','normal'));
+    howToLines().forEach((l,i)=>text(l,W-292,70+i*19,fitSize(l,12.5,240),'#ffffff','left','normal'));
+  }else{
+    // portrait phones get the controls too — the sky band was empty before
+    const pw=Math.min(344,W-32),px=W/2-pw/2,py=158;
+    panel(px,py,pw,132,0.92);
+    text('HOW TO RACE',W/2,py+24,13,'#ffd23f','center');
+    howToLines().forEach((l,i)=>text(l,W/2,py+52+i*22,fitSize(l,12.5,pw-28),'#ffffff','center','normal'));
   }
-  // selection deck along the bottom
+  // selection deck along the bottom (fully opaque: the world ghosted through)
   const deckH=small?Math.min(H*0.56,378):212,deckY=H-deckH;
-  ctx.fillStyle='rgba(10,14,28,0.96)';ctx.fillRect(0,deckY,W,deckH);
+  ctx.fillStyle='#0a0e1c';ctx.fillRect(0,deckY,W,deckH);
   ctx.fillStyle='#ffb02e';ctx.fillRect(0,deckY,W,3);
   if(small){
     const cw=(W-32)/3;
     text('CHOOSE YOUR KART',16,deckY+20,12,'#9fb2e8','left');
-    KARTS.forEach((k,i)=>drawKartCard(16+i*(cw+0),deckY+32,cw-6,118,k,i===selKart,'kart'+i));
-    text('CHOOSE YOUR TRACK',16,deckY+168,12,'#9fb2e8','left');
-    TRACKS.forEach((t,i)=>drawTrackCard(16+i*cw,deckY+180,cw-6,104,t,i===selTrack,'track'+i));
+    KARTS.forEach((k,i)=>drawKartCard(16+i*cw,deckY+32,cw-6,132,k,i===selKart,'kart'+i));
+    text('CHOOSE YOUR TRACK',16,deckY+180,12,'#9fb2e8','left');
+    TRACKS.forEach((t,i)=>drawTrackCard(16+i*cw,deckY+192,cw-6,92,t,i===selTrack,'track'+i));
     drawButton(16,H-58,W-32,46,'🏁  START RACE',true,'start');
   }else{
-    const cw=clamp((W-250)/6-10,132,168),gap=10;
+    // card width derives from the space actually left for six cards +
+    // the START button, so nothing slides off-screen at narrower widths
+    const cw=Math.min(168,(W-44-5*10-14-156)/6),gap=10;
     let x=22;
     text('CHOOSE YOUR KART',x,deckY+22,12,'#9fb2e8','left');
     KARTS.forEach((k,i)=>{drawKartCard(x,deckY+36,cw,138,k,i===selKart,'kart'+i);x+=cw+gap;});
@@ -1246,24 +1310,25 @@ function drawMenu(){
     TRACKS.forEach((t,i)=>{drawTrackCard(x,deckY+36,cw,138,t,i===selTrack,'track'+i);x+=cw+gap;});
     const bw=Math.max(150,W-x-22);
     drawButton(x+6,deckY+58,bw,72,'🏁 START',true,'start');
-    text('ENTER ↵',x+6+bw/2,deckY+152,11,'#9fb2e8','center');
+    if(!isTouch())text('ENTER ↵',x+6+bw/2,deckY+152,11,'#9fb2e8','center');
   }
 }
 function drawKartCard(x,y,w,h,kart,selected,action){
-  ctx.fillStyle=selected?'rgba(255,176,46,0.22)':'rgba(255,255,255,0.07)';
+  ctx.fillStyle=selected?'rgba(96,62,14,0.95)':'rgba(24,30,52,0.95)';
   roundRect(x,y,w,h,13);ctx.fill();
   ctx.strokeStyle=selected?'#ffb02e':'rgba(255,255,255,0.25)';
   ctx.lineWidth=selected?3:1.5;ctx.stroke();
   const fake={name:kart.name,color:kart.color,accent:kart.accent,steerVis:0,driftDir:0,spin:0,shield:0,boost:0};
-  drawKart(x+w/2,y+h*0.55,Math.min(w*0.6,86),fake,{});
-  text(kart.name,x+w/2,y+h-40,clamp(w*0.105,11,15),'#ffffff','center');
+  drawKart(x+w/2,y+h*0.52,Math.min(w*0.58,h*0.52,86),fake,{});
+  text(kart.name,x+w/2,y+h-52,fitSize(kart.name,clamp(w*0.105,11,15),w-14),'#ffffff','center');
+  // one row per stat: three columns squeezed the pips into invisible slivers
   const labels=['SPD','ACC','HND'];
   kart.stats.forEach((v,i)=>{
-    const bx=x+10+i*((w-20)/3),bw=(w-20)/3-6,by=y+h-24;
-    text(labels[i],bx,by+6,8,'#9fb2e8','left');
+    const by=y+h-40+i*13,segX=x+38,segW=(w-48)/5;
+    text(labels[i],x+10,by+4,8.5,'#9fb2e8','left');
     for(let s=0;s<5;s++){
       ctx.fillStyle=s<v?'#ffb02e':'rgba(255,255,255,0.2)';
-      ctx.fillRect(bx+22+s*((bw-22)/5),by+2,(bw-22)/5-1.5,7);
+      ctx.fillRect(segX+s*segW,by,segW-2,7);
     }
   });
   if(selected)text('✓',x+w-14,y+15,17,'#ffb02e','center');
@@ -1290,77 +1355,98 @@ function drawTrackCard(x,y,w,h,track,selected,action){
   ctx.restore();
   ctx.strokeStyle=selected?'#ffb02e':'rgba(255,255,255,0.25)';
   ctx.lineWidth=selected?3:1.5;roundRect(x,y,w,h,13);ctx.stroke();
-  text(track.name,x+w/2,y+h-27,clamp(w*0.088,9.5,13),'#ffffff','center');
-  text(track.sub,x+w/2,y+h-11,clamp(w*0.062,7.5,9.5),'#9fb2e8','center','normal');
+  text(track.name,x+w/2,y+h-27,fitSize(track.name,clamp(w*0.088,9.5,13),w-12),'#ffffff','center');
+  text(track.sub,x+w/2,y+h-11,fitSize(track.sub,clamp(w*0.062,7.5,9.5),w-12,'normal'),'#9fb2e8','center','normal');
   if(selected)text('✓',x+w-14,y+15,17,'#ffb02e','center');
   zones.push({x:x,y:y,w:w,h:h,action:action});
 }
 function drawCountdown(){
   const n=Math.ceil(countdownT);
-  panel(W/2-190,74,380,44,0.66);
-  text(trackDef.name+'  •  '+TOTAL_LAPS+' LAPS',W/2,96,16,'#ffffff','center');
-  // start lights
+  const short=H<520,bannerW=Math.min(380,W-24);
+  panel(W/2-bannerW/2,short?64:74,bannerW,42,0.72);
+  const banner=trackDef.name+'  •  '+TOTAL_LAPS+' LAPS';
+  text(banner,W/2,(short?64:74)+21,fitSize(banner,16,bannerW-24),'#ffffff','center');
+  // start lights, number and hint stack below the banner without
+  // running into the player kart on short landscape screens
+  const ly=short?140:H*0.30,lr=short?21:26;
   for(let i=0;i<3;i++){
-    const lx=W/2+(i-1)*64,ly=H*0.30;
-    ctx.fillStyle='rgba(10,14,28,0.8)';ctx.beginPath();ctx.arc(lx,ly,26,0,TAU);ctx.fill();
+    const lx=W/2+(i-1)*(short?54:64);
+    ctx.fillStyle='rgba(10,14,28,0.8)';ctx.beginPath();ctx.arc(lx,ly,lr,0,TAU);ctx.fill();
     ctx.fillStyle=n<=3-i?'#e63b2e':'rgba(255,255,255,0.18)';
-    ctx.beginPath();ctx.arc(lx,ly,19,0,TAU);ctx.fill();
+    ctx.beginPath();ctx.arc(lx,ly,lr*0.73,0,TAU);ctx.fill();
   }
-  if(n>0)text(n+'',W/2,H*0.30+86,84,'#ffd23f','center');
-  text('Hold ↑ just before GO for a launch boost!',W/2,H*0.30+140,14,'#ffffff','center');
+  if(n>0)text(n+'',W/2,ly+(short?58:86),short?56:84,'#ffd23f','center');
+  const hint=isTouch()?'Hold ▲ GAS just before GO for a launch boost!'
+    :'Hold ↑ just before GO for a launch boost!';
+  const hintSize=fitSize(hint,14,W-48),hintY=ly+(short?102:140);
+  ctx.font='bold '+hintSize+'px Verdana,Geneva,Tahoma,sans-serif';
+  const hintW=ctx.measureText(hint).width+28;
+  panel(W/2-hintW/2,hintY-15,hintW,30,0.62);
+  text(hint,W/2,hintY,hintSize,'#ffffff','center');
 }
 function drawPause(){
   ctx.fillStyle='rgba(6,8,18,0.62)';ctx.fillRect(0,0,W,H);
-  const pw=Math.min(420,W-32),ph=372,px=W/2-pw/2,py=H/2-ph/2;
-  panel(px,py,pw,ph,0.94);
-  text('⏸  PAUSED',W/2,py+44,32,'#ffd23f','center');
-  text(trackDef.name+'  •  Lap '+lapOf(player)+' / '+TOTAL_LAPS+'  •  '+fmtTime(raceTime),W/2,py+78,13,'#cfd8ff','center');
-  drawButton(px+36,py+104,pw-72,52,'▶  RESUME',true,'resume');
-  drawButton(px+36,py+168,pw-72,52,'↻  RESTART RACE',false,'restart');
-  drawButton(px+36,py+232,pw-72,52,'🏠  CHANGE KART / TRACK',false,'menu');
-  text('↑ accelerate • SHIFT drift • SPACE item • M mute',W/2,py+322,11.5,'#9fb2e8','center','normal');
+  const pw=Math.min(420,W-32),ph=Math.min(372,H-16),px=W/2-pw/2,py=H/2-ph/2;
+  panel(px,py,pw,ph,0.96);
+  text('❚❚  PAUSED',W/2,py+40,30,'#ffd23f','center');
+  const sub=trackDef.name+'  •  Lap '+lapOf(player)+' / '+TOTAL_LAPS+'  •  '+fmtTime(raceTime);
+  text(sub,W/2,py+70,fitSize(sub,13,pw-32),'#cfd8ff','center');
+  const btnH=clamp((ph-176)/3,40,52);let by=py+92;
+  drawButton(px+36,by,pw-72,btnH,'▶  RESUME',true,'resume');by+=btnH+12;
+  drawButton(px+36,by,pw-72,btnH,'↻  RESTART RACE',false,'restart');by+=btnH+12;
+  drawButton(px+36,by,pw-72,btnH,'🏠  CHANGE KART / TRACK',false,'menu');
+  const hint=isTouch()?'◀ ▶ steer • ▲ gas • DRIFT + steer = boost • ITEM uses item'
+    :'↑ accelerate • SHIFT drift • SPACE item • M mute';
+  text(hint,W/2,py+ph-26,fitSize(hint,11.5,pw-28,'normal'),'#9fb2e8','center','normal');
 }
 function drawFinish(){
   ctx.fillStyle='rgba(6,8,18,0.45)';ctx.fillRect(0,0,W,H);
-  const small=W<760;
+  const portrait=W<H,short=H<520,small=portrait||short;
   const rows=standings();
   const myPlace=rows.indexOf(player)+1;
-  const pw=Math.min(920,W-20),ph=small?Math.min(H-24,624):576,px=W/2-pw/2,py=H/2-ph/2;
-  panel(px,py,pw,ph,0.93);
+  // Panel height follows the content and the screen: the old fixed 576px
+  // panel pushed the title and both buttons off a landscape phone.
+  const pw=Math.min(920,W-20);
+  const ph=short?H-20:portrait?Math.min(H-24,540):576;
+  const px=W/2-pw/2,py=H/2-ph/2;
+  panel(px,py,pw,ph,0.95);
   const titles=['🏆 VICTORY!','🥈 SO CLOSE!','🥉 PODIUM FINISH!'];
-  text(myPlace<=3?titles[myPlace-1]:'FINISHED '+myPlace+' / 8',W/2,py+(small?34:46),small?30:44,
+  const title=myPlace<=3?titles[myPlace-1]:'FINISHED '+myPlace+' / 8';
+  text(title,W/2,py+(small?32:46),fitSize(title,small?28:44,pw-32),
     myPlace===1?'#ffd23f':'#ffffff','center');
-  text(small?('Your time '+fmtTime(player.finishTime)+'  •  Best lap '+fmtTime(bestLap)+'  •  ● '+coinsCollected)
-    :(trackDef.name+'  •  Your time '+fmtTime(player.finishTime)+'  •  Best lap '+fmtTime(bestLap)+'  •  ● '+coinsCollected),
-    W/2,py+(small?64:84),small?11.5:14,'#cfd8ff','center');
-  // podium (top 3) — left on desktop, top strip on phones
-  const podW=small?pw-32:pw*0.46,podX=px+16,podBaseY=py+(small?242:ph-118);
+  const sub=small?('Your time '+fmtTime(player.finishTime)+'  •  Best lap '+fmtTime(bestLap)+'  •  ● '+coinsCollected)
+    :(trackDef.name+'  •  Your time '+fmtTime(player.finishTime)+'  •  Best lap '+fmtTime(bestLap)+'  •  ● '+coinsCollected);
+  text(sub,W/2,py+(small?58:84),fitSize(sub,small?11.5:14,pw-32),'#cfd8ff','center');
+  // podium (top 3) — top strip in portrait, left column otherwise
+  const podW=portrait?pw-32:pw*0.46,podX=px+16;
+  const podBaseY=portrait?py+236:py+ph-(short?64:118);
+  const podMax=short?62:portrait?74:150;
   const heights=[0.62,1,0.44],order=[1,0,2],labels=['2','1','3'];
   order.forEach((ri,slot)=>{
     const r=rows[ri];if(!r)return;
-    const bw=podW/3-10,bx=podX+slot*(podW/3)+5,bh=(small?74:150)*heights[slot];
+    const bw=podW/3-10,bx=podX+slot*(podW/3)+5,bh=podMax*heights[slot];
     ctx.fillStyle=['#b8c4d4','#ffd23f','#e09a5a'][slot];
     roundRect(bx,podBaseY-bh,bw,bh,8);ctx.fill();
-    text(labels[slot],bx+bw/2,podBaseY-bh/2,small?26:40,'rgba(20,20,30,0.75)','center');
-    const kw=small?clamp(bw*0.72,54,84):clamp(bw*0.94,64,150);
+    text(labels[slot],bx+bw/2,podBaseY-bh/2,small?24:40,'rgba(20,20,30,0.75)','center');
+    const kw=small?clamp(bw*0.72,50,80):clamp(bw*0.94,64,150);
     drawKart(bx+bw/2,podBaseY-bh-4,kw,r,{});
     text(r.name,bx+bw/2,podBaseY-bh-14-kw*0.88,small?12:15,r.isPlayer?'#ffd23f':'#ffffff','center');
   });
   // full results table
-  const tx=small?px+16:px+pw*0.52,tw=small?pw-32:pw*0.44;
-  const ty=small?podBaseY+16:py+118,rh=small?27:37;
+  const tx=portrait?px+16:px+pw*0.52,tw=portrait?pw-32:pw*0.44;
+  const ty=portrait?podBaseY+14:py+(short?72:118),rh=short?25:portrait?27:37;
   rows.forEach((r,i)=>{
     const ry=ty+i*rh;
     if(r.isPlayer){ctx.fillStyle='rgba(255,176,46,0.26)';roundRect(tx,ry,tw,rh-4,8);ctx.fill();}
     text((i+1)+'',tx+16,ry+rh/2-2,small?14:17,i===0?'#ffd23f':'#cfd8ff','center');
     ctx.fillStyle=r.color;ctx.beginPath();ctx.arc(tx+40,ry+rh/2-2,small?6:8,0,TAU);ctx.fill();
-    text(r.name+(r.isPlayer?'  (YOU)':''),tx+56,ry+rh/2-2,small?13:16,'#ffffff','left');
+    text(r.name,tx+56,ry+rh/2-2,small?13:16,'#ffffff','left');
     const t=r.finished?fmtTime(r.finishTime):fmtTime(r.projected||raceTime);
     text(t,tx+tw-10,ry+rh/2-2,small?12.5:15,'#eaf2ff','right');
   });
-  const by=py+ph-(small?56:72);
-  drawButton(px+16,by,(pw-44)/2,small?44:54,'↻  RACE AGAIN',true,'restart');
-  drawButton(px+pw/2+6,by,(pw-44)/2,small?44:54,'🏠  KART / TRACK',false,'menu');
+  const btnH=small?42:54,by=py+ph-btnH-12;
+  drawButton(px+16,by,(pw-44)/2,btnH,'↻  RACE AGAIN',true,'restart');
+  drawButton(px+pw/2+6,by,(pw-44)/2,btnH,'🏠  KART / TRACK',false,'menu');
 }
 function drawPlayerKart(){
   const w=kartScreenW();
@@ -1499,7 +1585,7 @@ function applyShot(shot){
     player.item='shell';raceTime=41.34;lapStartTime=21.13;bestLap=20.21;coinsCollected=7;
     stageRivals([[780,-0.56],[1650,0.46],[-950,0.62],[-2100,-0.5],[-3400,0.3],[-4900,-0.65],[-6500,0.55]]);
     forceBoxesAhead(2500);
-    showMessage('DRIFTING THE HAIRPIN!','Release SHIFT for a mini-turbo',9);
+    showMessage('DRIFTING THE HAIRPIN!','Release drift for a mini-turbo',9);
     for(let i=0;i<26;i++)spawnDriftSpark();
     particles.forEach(p=>{p.x+=(rng()-0.5)*130;p.y+=(rng()-0.5)*36;p.t=rng()*0.2;});
   }else if(shot==='item'){
